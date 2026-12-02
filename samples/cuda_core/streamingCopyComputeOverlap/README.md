@@ -58,6 +58,18 @@ pip install -r requirements.txt
 python streamingCopyComputeOverlap.py
 ```
 
+To benchmark a chain of five dependent kernels, run:
+
+```bash
+python streamingCopyComputeOverlap.py --resident-chain
+```
+
+Both paths run the same kernels on one stream. The baseline copies each
+stage's result through host memory. The device-resident path alternates
+between two GPU buffers, uploading the input once and copying back only the
+final result. The sample reports median end-to-end wall-clock times and
+checks that the final outputs match exactly.
+
 ## Expected Output
 
 ```
