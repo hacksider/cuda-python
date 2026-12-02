@@ -32,8 +32,7 @@
 Streaming Copy + Compute Overlap
 
 Demonstrates how to overlap memory transfers with kernel computation using
-CUDA streams to maximize GPU utilization, and how to avoid intermediate
-transfers in a chain of kernels.
+CUDA streams to maximize GPU utilization.
 
 Uses pure cuda.core APIs:
     - Device, Stream for device and stream management
@@ -42,12 +41,9 @@ Uses pure cuda.core APIs:
     - Program, LaunchConfig, launch for kernel compilation and execution
 """
 
-import argparse
 import os
 import sys
-from contextlib import closing
 from pathlib import Path
-from time import perf_counter
 
 EXIT_WAIVED = int(os.environ.get("CUDA_PYTHON_SAMPLE_WAIVER_EXIT_CODE", "2"))
 
@@ -96,72 +92,7 @@ def buffer_to_numpy(buffer, n_elements):
     return np.from_dlpack(buffer).view(np.float32).reshape(n_elements)
 
 
-def benchmark_resident_chain(device, kernel, pinned_mr, device_mr, *, n_elements, scale, n_runs):
-    """Compare five dependent kernel launches with and without intermediate transfers."""
-    stages = 5
-    n_bytes = n_elements * np.dtype(np.float32).itemsize
-    config = LaunchConfig(grid=((n_elements + 255) // 256,), block=(256,))
-    count = np.uint64(n_elements)
-    scale = np.float32(scale)
-
-    with (
-        closing(device.create_stream()) as stream,
-        pinned_mr.allocate(n_bytes, stream=stream) as host_input,
-        pinned_mr.allocate(n_bytes, stream=stream) as host_output,
-        device_mr.allocate(n_bytes, stream=stream) as device_input,
-        device_mr.allocate(n_bytes, stream=stream) as device_output,
-    ):
-        stream.sync()
-        buffer_to_numpy(host_input, n_elements)[:] = np.random.default_rng(0).random(n_elements, dtype=np.float32) * 100
-
-        def host_round_trips():
-            source = host_input
-            for _ in range(stages):
-                source.copy_to(device_input, stream=stream)
-                launch(stream, config, kernel, device_input, device_output, scale, count)
-                device_output.copy_to(host_output, stream=stream)
-                source = host_output
-
-        def device_resident():
-            host_input.copy_to(device_input, stream=stream)
-            source, destination = device_input, device_output
-            for _ in range(stages):
-                launch(stream, config, kernel, source, destination, scale, count)
-                # The next stage reads the previous stage's output on the same stream.
-                source, destination = destination, source
-            source.copy_to(host_output, stream=stream)
-
-        host_times, resident_times = [], []
-        cases = ((host_round_trips, host_times), (device_resident, resident_times))
-        for operation, _ in cases:
-            operation()
-            stream.sync()
-
-        for run in range(n_runs):
-            # Alternate which path runs first to reduce timing bias.
-            for operation, times in cases if run % 2 == 0 else reversed(cases):
-                start = perf_counter()
-                operation()
-                stream.sync()
-                times.append((perf_counter() - start) * 1000)
-
-        host_round_trips()
-        stream.sync()
-        expected = buffer_to_numpy(host_output, n_elements).copy()
-        device_resident()
-        stream.sync()
-        np.testing.assert_array_equal(buffer_to_numpy(host_output, n_elements), expected)
-
-    host_ms = np.median(host_times)
-    resident_ms = np.median(resident_times)
-    print(f"\n--- {stages}-stage kernel chain (median of {n_runs} runs) ---")
-    print(f"Host round-trip after each stage: {host_ms:.2f} ms")
-    print(f"Device-resident intermediates:    {resident_ms:.2f} ms")
-    print(f"Speedup: {host_ms / resident_ms:.2f}x")
-    print("Verification: PASSED")
-
-
-def main(*, resident_chain=False):
+def main():
     print("=" * 60)
     print("Streaming Copy + Compute Overlap")
     print("Using pure cuda.core APIs")
@@ -199,10 +130,6 @@ def main(*, resident_chain=False):
     # Create memory resources
     pinned_mr = PinnedMemoryResource()
     device_mr = DeviceMemoryResource(device.device_id)
-    if resident_chain:
-        benchmark_resident_chain(device, kernel, pinned_mr, device_mr, n_elements=N, scale=scale, n_runs=n_runs)
-        return
-
     default_stream = device.create_stream()
 
     # =========================================================================
@@ -401,6 +328,4 @@ def main(*, resident_chain=False):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Benchmark CUDA copy and compute overlap or device-resident kernels.")
-    parser.add_argument("--resident-chain", action="store_true", help="Benchmark a five-stage device-resident chain.")
-    main(resident_chain=parser.parse_args().resident_chain)
+    main()
