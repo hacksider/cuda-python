@@ -597,8 +597,6 @@ cdef cydriver.CUstream _handle_from_stream_protocol(obj) except*:
 # cannot rely on an implicit fallback to the default stream; if the default
 # stream is wanted, pass `device.default_stream` explicitly.
 cpdef Stream Stream_accept(arg, bint allow_stream_protocol=False):
-    from cuda.core.graph._graph_builder import GraphBuilder
-
     cdef Stream stream
     if arg is None:
         raise TypeError(
@@ -609,7 +607,10 @@ cpdef Stream Stream_accept(arg, bint allow_stream_protocol=False):
         stream = <Stream>arg
         Stream_check_open(stream)
         return stream
-    elif isinstance(arg, GraphBuilder):
+
+    from cuda.core.graph._graph_builder import GraphBuilder
+
+    if isinstance(arg, GraphBuilder):
         stream = <Stream>arg.stream
         Stream_check_open(stream)
         return stream
